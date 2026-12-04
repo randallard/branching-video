@@ -1,7 +1,7 @@
 // A stand-in for https://www.youtube.com/iframe_api, served by the tests in its place (ADR-0027).
 // It implements the slice of the IFrame Player API that src/shell/youtube.ts types, with a clock
 // the test drives: time advances only while PLAYING, at `window.__ytRate` seconds per second, and
-// a segment loaded with `endSeconds` fires ENDED when it gets there. `window.__ytPlayer.jump(t)`
+// a segment loaded with `endSeconds` fires ENDED when it gets there. A seek keeps that end. `window.__ytPlayer.jump(t)`
 // moves the clock without a seek event, as if the video had played to `t`.
 (() => {
   const ENDED = 0;
@@ -55,11 +55,16 @@
       return { video_id: this.videoId ?? undefined };
     }
 
-    // A seek within the loaded video drops the old endSeconds; the player's own backstop owns the
-    // new boundary (see navigateTo in src/pages/player.ts).
+    // A seek keeps the endSeconds the video was loaded with, as real YouTube does: only
+    // loadVideoById sets a new one. A seek to or past that end doesn't play from there; real
+    // YouTube ends the video and falls back to 0, which this models (journal 2026-12-04-3).
     seekTo(seconds) {
+      if (this.end !== null && seconds >= this.end) {
+        this.t = 0;
+        this.setState(ENDED);
+        return;
+      }
       this.t = seconds;
-      this.end = null;
     }
 
     playVideo() {

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import fc from "fast-check";
 import type { ShowConfig, ShowNode } from "./config.ts";
 import { arbitraryConfig } from "./arbitraries.test-util.ts";
-import { cueDue, endIsReal, initialPlayback, pastEnd, reducePlayback } from "./playback.ts";
+import { cueDue, endIsReal, initialPlayback, pastEnd, reducePlayback, seekFits } from "./playback.ts";
 import type { Playback, PlaybackAction } from "./playback.ts";
 
 // Ids overlap arbitraryConfig's, plus one no show has, so some navigations miss.
@@ -267,5 +267,55 @@ describe("the page's questions", () => {
     expect(pastEnd(node, 20.2)).toBe(false);
     expect(pastEnd(node, 20.25)).toBe(true);
     expect(pastEnd({ id: "x", title: "", choices: [] }, 1e6)).toBe(false);
+  });
+});
+
+describe("seekFits: seek or reload (ADR-0040)", () => {
+  const time = fc.integer({ min: 0, max: 600 });
+  const maybeEnd = fc.option(time, { nil: undefined });
+  const held = fc.option(time, { nil: null });
+
+  it("a seek is allowed only when YouTube will stop the video at the segment's own end", () => {
+    fc.assert(
+      fc.property(held, time, maybeEnd, (h, start, end) => {
+        if (!seekFits(h, start, end)) return;
+        expect(end ?? null).toBe(h);
+        if (h !== null) expect(start).toBeLessThan(h);
+      })
+    );
+  });
+
+  it("a segment starting at or past the held end always reloads", () => {
+    fc.assert(
+      fc.property(time, time, maybeEnd, (h, extra, end) => {
+        expect(seekFits(h, h + extra, end)).toBe(false);
+      })
+    );
+  });
+
+  it("a segment ending anywhere but the held end always reloads", () => {
+    fc.assert(
+      fc.property(held, time, maybeEnd, (h, start, end) => {
+        fc.pre((end ?? null) !== h);
+        expect(seekFits(h, start, end)).toBe(false);
+      })
+    );
+  });
+
+  it("restarting a segment in its own load (a loop, a replay) never reloads", () => {
+    fc.assert(
+      fc.property(time, fc.integer({ min: 1, max: 600 }), (start, len) => {
+        const end = start + len;
+        expect(seekFits(end, start, end)).toBe(true);
+        expect(seekFits(null, start, undefined)).toBe(true);
+      })
+    );
+  });
+
+  it("the cuts that broke on real YouTube reload", () => {
+    // chapter-1 (held end 60) to chapter-2 (60–90): the seek landed on the held end.
+    expect(seekFits(60, 60, 90)).toBe(false);
+    // The aside (held end 110) back to chapter-1 at 52 (ends 60): it played on past 60.
+    expect(seekFits(110, 52, 60)).toBe(false);
   });
 });

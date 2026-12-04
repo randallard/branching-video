@@ -5,7 +5,7 @@
 import { normalizeConfig } from "../core/config.ts";
 import type { EndScreen, ShowConfig, ShowNode } from "../core/config.ts";
 import { menuSections } from "../core/menu.ts";
-import { cueDue, endIsReal, initialPlayback, pastEnd, reducePlayback } from "../core/playback.ts";
+import { cueDue, endIsReal, initialPlayback, pastEnd, reducePlayback, seekFits } from "../core/playback.ts";
 import type { PlaybackAction } from "../core/playback.ts";
 import { segmentEndAction } from "../core/routing.ts";
 import { escapeHtml } from "../core/text.ts";
@@ -28,6 +28,9 @@ const COUNTDOWN_TICK_MS = 50;
 let config: ShowConfig | null = null;
 const nodeMap = new Map<string, ShowNode>();
 let ytPlayer: YTPlayer | null = null;
+// The `endSeconds` YouTube holds for the loaded video, set by the last loadVideoById and kept
+// across seeks. A mirror of the player's own state, not the viewer's position.
+let heldEnd: number | null = null;
 // Where the viewer is (ADR-0036): changed only through dispatch. The timers below are effects.
 let playback = initialPlayback;
 let choiceTimer: ReturnType<typeof setInterval> | null = null; // countdown (advances only while playing/ended)
@@ -267,13 +270,13 @@ function enter(action: PlaybackAction): void {
   // node.start, or the branch point on resume.
   const startSec = playback.startAt;
 
-  // If we're already on this videoId, just seek instead of reloading. Avoids the black-screen
-  // reload flash when slicing one master video into many segments. pollTick's backstop handles
-  // the new `end` boundary since YouTube's prior endSeconds is now stale.
+  // If we're already on this videoId and the segment ends exactly where YouTube's held end will
+  // stop it, just seek: no reload flash (a loop's restart, a replay). Anything else reloads with
+  // its own start and end, because YouTube keeps the held end across seeks (seekFits, ADR-0040).
   const currentData = ytPlayer.getVideoData ? ytPlayer.getVideoData() : null;
   const sameVideo = currentData?.video_id === videoId;
 
-  if (sameVideo) {
+  if (sameVideo && seekFits(heldEnd, startSec, node.end)) {
     // Only pre-arm readiness if the player is already PLAYING — otherwise we'd race
     // against a spurious ENDED that can fire when seekTo() is called from ENDED state.
     const stateBefore = playerState() ?? -1;
@@ -285,6 +288,7 @@ function enter(action: PlaybackAction): void {
     }
     // Otherwise: wait for the real PLAYING state event to make it ready + start polling.
   } else {
+    heldEnd = typeof node.end === "number" ? node.end : null;
     ytPlayer.loadVideoById?.({
       videoId,
       startSeconds: startSec,
