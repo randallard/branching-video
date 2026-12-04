@@ -6,7 +6,9 @@ _Last updated: 2026-12-04_
 
 **Standards:** last compliance review 2026-11-01: compliant on the #40/#41/#44 stack tip apart from currency, 3 gaps (ADR-1019 and its skill text not inherited; no `.env.example`; Renovate #43 proposes TypeScript 7 against ADR-1010), all 3 fixed on `compliance-2026-11-01` ([note](compliance/2026-11-01.md))
 
-**2026-12-04 (1): advisories cleared** ([journal](journal/2026-12-04-1-advisories-cross-spawn-minimatch-tar.md)): cross-spawn (critical), minimatch, glob and tar, all in dev tooling. tar moves to 8.x, a third bounded cross-major override. These turned `main` red on `ts supply chain` and OSV. **Next:** merge this PR; then the open items in the 2026-11-21 line.
+**2026-12-04 (2): C1 built, loop one step of a show** ([journal](journal/2026-12-04-2-c1-loop-one-step.md), [ADR-0039](adr/0039-loop-mode-is-part-of-the-players-position.md)). `player.html?config=…&loop=1#<nodeId>` replays that step at its end and suppresses its choice cue, until the header's "⟲ Looping · turn off". Loop mode is a field of the `playback.ts` reducer, with 5 new properties (a segment end never changes the step, and spurious ENDEDs are ignored). Without `loop=1` nothing changes: the 77 existing e2e pass as they were. 164 unit, 80 e2e. **Next:** merge the C1 PR; Ryan loops a step on real YouTube; cycle-in's C2 builds on it; then the open items in the 2026-11-21 line.
+
+**2026-12-04 (1): advisories cleared** ([journal](journal/2026-12-04-1-advisories-cross-spawn-minimatch-tar.md)): cross-spawn (critical), minimatch, glob and tar, all in dev tooling. tar moves to 8.x, a third bounded cross-major override. These turned `main` red on `ts supply chain` and OSV. Merged as #75 (`ceb074c`).
 
 **2026-11-22 (2): story C1, loop one step of a show,** is proposed in cycle-in's `docs/stories.md` (the cello epic): `player.html?config=…&loop=1#<nodeId>` replays that step's segment until it's turned off, with a property test that loop mode never changes the current step. Accepted 2026-11-22; cycle-in's C3 comes first, and C1 can run in parallel.
 
