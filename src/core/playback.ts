@@ -110,3 +110,18 @@ export function endIsReal(p: Playback, node: ShowNode | undefined, t: number | n
 export function pastEnd(node: ShowNode, t: number): boolean {
   return typeof node.end === "number" && t >= node.end + END_BACKSTOP_TOLERANCE;
 }
+
+/** Whether a segment can start with a seek in the video already loaded, instead of a reload.
+ *
+ * YouTube keeps the `endSeconds` a video was loaded with across seeks; only `loadVideoById` sets a
+ * new one (journal 2026-12-04-3). A seek to or past that end ends the video and falls back to 0. A
+ * segment that ends before it plays on past its own end, because nothing stops the video there
+ * (journal 2026-12-04-4). So a seek is used only when YouTube will stop the video exactly at the
+ * segment's end: the segment ends where the held end is, and starts before it. `heldEnd` is null
+ * when the video was loaded with no end, and `end` is undefined for a segment that plays to the end
+ * of its video. */
+export function seekFits(heldEnd: number | null, start: number, end: number | undefined): boolean {
+  const segmentEnd = end ?? null;
+  if (segmentEnd !== heldEnd) return false;
+  return heldEnd === null || start < heldEnd;
+}

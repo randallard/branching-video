@@ -139,6 +139,21 @@ test("an aside that reaches its end resumes at the branch point on its own", asy
   expect(Math.abs((await ytTime(page)) - 13)).toBeLessThan(1.5);
 });
 
+test("a step resumed from an aside stops at its own end, not the aside's (ADR-0040)", async ({ app: { page } }) => {
+  await play(page, "branching.json", "#left");
+  await ytJump(page, 13);
+  await page.locator("#choices .choice-btn", { hasText: "Deep dive" }).click();
+  await expect(nodeTitle(page)).toHaveText("The dive");
+  await ytJump(page, 60.5);
+  await expect(nodeTitle(page)).toHaveText("Left path");
+  // The aside was loaded with endSeconds 60; "Left path" ends at 20. Played on, it must stop
+  // there with its choice up, not run on toward 60 (it did on real YouTube, journal 2026-12-04-4).
+  await ytRate(page, 20);
+  await expect(choices(page)).toHaveText(["Deep dive"]);
+  await page.waitForTimeout(1000);
+  expect(await ytTime(page)).toBeLessThanOrEqual(20.5);
+});
+
 test("a default aside shows Skip → back to main, which returns to the main line", async ({ app: { page } }) => {
   await play(page, "branching.json", "#extra");
   await expect(nodeTitle(page)).toHaveText("Extra");
