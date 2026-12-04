@@ -20,6 +20,8 @@ import { byId } from "../ui/dom.ts";
 const cfgParam = new URLSearchParams(location.search).get("config");
 const CONFIG_URL =
   cfgParam && !/^[a-z]+:/i.test(cfgParam) && !cfgParam.startsWith("//") ? cfgParam : "config.json";
+// Story C1 (ADR-0039): `&loop=1#<nodeId>` replays that one step until the viewer turns it off.
+const LOOP_REQUESTED = new URLSearchParams(location.search).get("loop") === "1";
 const POLL_INTERVAL_MS = 250;
 const COUNTDOWN_TICK_MS = 50;
 
@@ -38,6 +40,7 @@ let pollHandle: ReturnType<typeof setInterval> | null = null; // mid-segment tim
 const $showTitle = byId("show-title");
 const $nodeTitle = byId("node-title");
 const $asideBadge = byId("aside-badge");
+const $loopBtn = byId("loop-btn", HTMLButtonElement);
 const $skipBtn = byId("skip-btn", HTMLButtonElement);
 const $backBtn = byId("back-btn", HTMLButtonElement);
 const $choices = byId("choices");
@@ -132,7 +135,9 @@ function onPlayerReady(): void {
   hideStatus();
   // Navigate to node from URL hash, or startNode
   const hash = location.hash.replace("#", "").trim();
-  navigateTo(hash && nodeMap.has(hash) ? hash : config.startNode);
+  const target = hash && nodeMap.has(hash) ? hash : config.startNode;
+  // Loop mode needs a step named in the URL; without one, play normally.
+  enter({ type: "navigate", nodeId: target, at: currentTime(), loop: LOOP_REQUESTED && target === hash });
 }
 
 function onPlayerStateChange(e: { data: number }): void {
@@ -214,8 +219,10 @@ function enter(action: PlaybackAction): void {
     return;
   }
 
-  // Update URL hash (enables back/forward and deep linking)
-  history.pushState(null, "", `#${node.id}`);
+  // Update URL hash (enables back/forward and deep linking). A loop's restart stays on the same
+  // entry, so Back still leaves the step instead of replaying it.
+  if (action.type !== "loop-restart") history.pushState(null, "", `#${node.id}`);
+  renderLoop();
 
   // Update header
   $nodeTitle.textContent = node.title || "";
@@ -294,9 +301,29 @@ function enter(action: PlaybackAction): void {
   // e.g. gtag('event', 'node_view', { node_id: node.id, node_title: node.title });
 }
 
+/** The loop indicator doubles as its off switch. */
+function renderLoop(): void {
+  $loopBtn.classList.toggle("visible", playback.loop);
+}
+
+$loopBtn.addEventListener("click", () => {
+  dispatch({ type: "loop-off" });
+  renderLoop();
+  // Drop `loop=1` from the address, so a reload plays normally from this step.
+  const params = new URLSearchParams(location.search);
+  params.delete("loop");
+  history.replaceState(null, "", `${location.pathname}?${params.toString()}${location.hash}`);
+});
+
 function onSegmentEnded(): void {
   const node = currentNode();
   if (!node || !config) return;
+
+  // Loop mode: back to this step's start, never on (ADR-0039).
+  if (playback.loop) {
+    enter({ type: "loop-restart" });
+    return;
+  }
 
   // If mid-segment choices are already visible, the countdown owns the next step.
   if (playback.choicesVisible) return;

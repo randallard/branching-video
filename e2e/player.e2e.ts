@@ -243,3 +243,46 @@ test("a missing config says so instead of failing silently", async ({ app }) => 
   await app.page.goto("player.html?config=e2e-fixtures/nope.json");
   await expect(app.page.locator("#status")).toContainText("Could not load e2e-fixtures/nope.json (404)");
 });
+
+// Story C1 (ADR-0039): `&loop=1#<nodeId>` replays one step until the viewer turns the loop off.
+test("loop mode replays one step at its end, with no choices, until it's turned off", async ({ app: { page } }) => {
+  await play(page, "branching.json", "&loop=1#intro");
+  await expect(nodeTitle(page)).toHaveText("Intro");
+  const loopBtn = page.locator("#loop-btn");
+  await expect(loopBtn).toBeVisible();
+
+  // Twice through the end: back to the start each time, never on to the choices.
+  for (let i = 0; i < 2; i++) {
+    await ytJump(page, 9.9);
+    await expect.poll(() => ytTime(page)).toBeLessThan(5);
+    await expect(nodeTitle(page)).toHaveText("Intro");
+    await expect(choices(page)).toHaveCount(0);
+    expect(page.url()).toContain("#intro");
+  }
+
+  // Off: the indicator goes, the address drops loop=1, and the next end routes as usual.
+  await loopBtn.click();
+  await expect(loopBtn).toBeHidden();
+  expect(page.url()).not.toContain("loop=1");
+  await ytJump(page, 9.9);
+  await expect(choices(page)).toHaveText(["Left", "Right"]);
+});
+
+test("loop mode holds a step past its mid-segment choice cue", async ({ app: { page } }) => {
+  await play(page, "branching.json", "&loop=1#left");
+  await expect(nodeTitle(page)).toHaveText("Left path");
+  await ytJump(page, 12.5); // past showChoicesAt: 12
+  await expect.poll(() => ytTime(page)).toBeGreaterThan(12.6);
+  await expect(choices(page)).toHaveCount(0);
+  await ytJump(page, 19.9);
+  await expect.poll(() => ytTime(page)).toBeLessThan(15);
+  await expect(nodeTitle(page)).toHaveText("Left path");
+});
+
+test("loop=1 without a step plays normally from the start node", async ({ app: { page } }) => {
+  await play(page, "branching.json", "&loop=1");
+  await expect(nodeTitle(page)).toHaveText("Intro");
+  await expect(page.locator("#loop-btn")).toBeHidden();
+  await ytJump(page, 9.9);
+  await expect(choices(page)).toHaveText(["Left", "Right"]);
+});

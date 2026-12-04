@@ -7,15 +7,21 @@ import type { Playback, PlaybackAction } from "./playback.ts";
 
 // Ids overlap arbitraryConfig's, plus one no show has, so some navigations miss.
 const action: fc.Arbitrary<PlaybackAction> = fc.oneof(
-  fc.record({
-    type: fc.constant("navigate" as const),
-    nodeId: fc.constantFrom("intro", "a", "b", "c", "aside", "end", "missing"),
-    at: fc.option(fc.double({ min: 0, max: 5000, noNaN: true, noDefaultInfinity: true })),
-  }),
+  fc.record(
+    {
+      type: fc.constant("navigate" as const),
+      nodeId: fc.constantFrom("intro", "a", "b", "c", "aside", "end", "missing"),
+      at: fc.option(fc.double({ min: 0, max: 5000, noNaN: true, noDefaultInfinity: true })),
+      loop: fc.boolean(),
+    },
+    { requiredKeys: ["type", "nodeId", "at"] }
+  ),
   fc.constantFrom<PlaybackAction>(
     { type: "resume" },
     { type: "playing" },
-    { type: "show-choices" }
+    { type: "show-choices" },
+    { type: "loop-restart" },
+    { type: "loop-off" }
   )
 );
 
@@ -121,6 +127,89 @@ describe("reducePlayback", () => {
           if (!node) throw new Error("entered a node that isn't in the show");
           expect(after.cueSpent).toBe(typeof node.showChoicesAt === "number" && after.startAt >= node.showChoicesAt);
           if (a.type === "navigate") expect(after.startAt).toBe(node.start ?? 0);
+        }
+      })
+    );
+  });
+});
+
+// Story C1 (ADR-0039): loop one step. While loop mode is on, the step only changes by the viewer
+// navigating, resuming, or turning the loop off first.
+describe("loop mode", () => {
+  it("never changes the step on a segment end, the cue, or YouTube's events", () => {
+    fc.assert(
+      fc.property(sequences, ([config, actions]) => {
+        for (const { before, action: a, after } of trace(config, actions)) {
+          if (!before.loop) continue;
+          if (a.type === "loop-restart" || a.type === "playing" || a.type === "show-choices" || a.type === "loop-off") {
+            expect(after.nodeId).toBe(before.nodeId);
+          }
+        }
+      })
+    );
+  });
+
+  it("restarts at the step's own start, unready, keeping the loop and the branch point", () => {
+    fc.assert(
+      fc.property(sequences, ([config, actions]) => {
+        for (const { before, action: a, after } of trace(config, actions)) {
+          if (a.type !== "loop-restart") continue;
+          if (!before.loop) {
+            expect(after).toBe(before);
+            continue;
+          }
+          const node = lastNode(config, before.nodeId);
+          if (!node) throw new Error("looping a node that isn't in the show");
+          expect(after.startAt).toBe(node.start ?? 0);
+          expect(after.ready).toBe(false);
+          expect(after.choicesVisible).toBe(false);
+          expect(after.loop).toBe(true);
+          expect(after.branch).toEqual(before.branch);
+        }
+      })
+    );
+  });
+
+  it("ignores YouTube's ENDED after a restart until the segment plays again (endIsReal)", () => {
+    fc.assert(
+      fc.property(
+        sequences,
+        fc.option(fc.double({ min: 0, max: 5000, noNaN: true, noDefaultInfinity: true }), { nil: null }),
+        ([config, actions], t) => {
+          for (const { action: a, after } of trace(config, actions)) {
+            if (a.type !== "loop-restart" || !after.loop) continue;
+            expect(endIsReal(after, lastNode(config, after.nodeId), t)).toBe(false);
+          }
+        }
+      )
+    );
+  });
+
+  it("puts up no choices and fires no cue while it's on", () => {
+    fc.assert(
+      fc.property(
+        sequences,
+        fc.double({ min: 0, max: 5000, noNaN: true, noDefaultInfinity: true }),
+        ([config, actions], t) => {
+          for (const { after } of trace(config, actions)) {
+            if (!after.loop) continue;
+            expect(after.choicesVisible).toBe(false);
+            const node = lastNode(config, after.nodeId);
+            if (node) expect(cueDue(after, node, t)).toBe(false);
+          }
+        }
+      )
+    );
+  });
+
+  it("starts only with a navigation that asks for it, and every other way into a step ends it", () => {
+    fc.assert(
+      fc.property(sequences, ([config, actions]) => {
+        for (const { before, action: a, after } of trace(config, actions)) {
+          if (!before.loop && after.loop) expect(a).toMatchObject({ type: "navigate", loop: true });
+          if (a.type === "navigate" && a.loop !== true) expect(after.loop).toBe(false);
+          if (a.type === "resume" && after !== before) expect(after.loop).toBe(false);
+          if (a.type === "loop-off") expect(after.loop).toBe(false);
         }
       })
     );

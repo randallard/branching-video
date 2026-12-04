@@ -25,15 +25,25 @@ export interface Playback {
   cueSpent: boolean;
   /** Choices are on screen, so the countdown owns the next step. */
   choicesVisible: boolean;
+  /** Loop mode (story C1, ADR-0039): a segment end replays this step instead of routing on, and
+   * the mid-segment choice cue never fires. Any navigation ends it. */
+  loop: boolean;
 }
 
 export type PlaybackAction =
-  /** `at` is the clock as the current segment is left; it becomes the branch point if one is taken. */
-  | { type: "navigate"; nodeId: string; at: number | null }
+  /** `at` is the clock as the current segment is left; it becomes the branch point if one is taken.
+   * `loop` starts loop mode on the target (`player.html?…&loop=1#<nodeId>`); without it, a
+   * navigation ends loop mode. */
+  | { type: "navigate"; nodeId: string; at: number | null; loop?: boolean }
   | { type: "resume" }
   | { type: "playing" }
   /** Choices go only by leaving the segment: every way off them (a click, the countdown) navigates. */
-  | { type: "show-choices" };
+  | { type: "show-choices" }
+  /** The segment ended in loop mode: back to this step's start. A no-op outside loop mode. */
+  | { type: "loop-restart" }
+  /** The player's control turns loop mode off: routing from this step goes back to normal. Loop
+   * mode only starts with a navigation, so there's no "on". */
+  | { type: "loop-off" };
 
 export const initialPlayback: Playback = {
   nodeId: null,
@@ -42,6 +52,7 @@ export const initialPlayback: Playback = {
   ready: false,
   cueSpent: false,
   choicesVisible: false,
+  loop: false,
 };
 
 /** Seconds past `end` before the player stops waiting for YouTube's ENDED and ends it itself. */
@@ -54,7 +65,7 @@ function findNode(show: ShowConfig, id: string | null): ShowNode | undefined {
   return found;
 }
 
-function enter(node: ShowNode, startAt: number, branch: BranchPoint | null): Playback {
+function enter(node: ShowNode, startAt: number, branch: BranchPoint | null, loop = false): Playback {
   return {
     nodeId: node.id,
     startAt,
@@ -63,6 +74,7 @@ function enter(node: ShowNode, startAt: number, branch: BranchPoint | null): Pla
     // Resuming past the cue doesn't re-fire it; the segment's end still shows the choices.
     cueSpent: typeof node.showChoicesAt === "number" && startAt >= node.showChoicesAt,
     choicesVisible: false,
+    loop,
   };
 }
 
@@ -70,7 +82,8 @@ export function reducePlayback(show: ShowConfig, p: Playback, action: PlaybackAc
   switch (action.type) {
     case "navigate": {
       const node = findNode(show, action.nodeId);
-      if (!node) return { ...p, ready: false, choicesVisible: false };
+      // A miss still ends loop mode: the viewer asked to leave the step.
+      if (!node) return { ...p, ready: false, choicesVisible: false, loop: false };
       const from = findNode(show, p.nodeId);
       let branch: BranchPoint | null = null;
       if (node.isAside) {
@@ -80,7 +93,7 @@ export function reducePlayback(show: ShowConfig, p: Playback, action: PlaybackAc
             ? { nodeId: from.id, time: action.at }
             : p.branch;
       }
-      return enter(node, typeof node.start === "number" ? node.start : 0, branch);
+      return enter(node, typeof node.start === "number" ? node.start : 0, branch, action.loop === true);
     }
     case "resume": {
       const anchor = p.branch && findNode(show, p.branch.nodeId);
@@ -90,13 +103,22 @@ export function reducePlayback(show: ShowConfig, p: Playback, action: PlaybackAc
     case "playing":
       return p.ready ? p : { ...p, ready: true };
     case "show-choices":
+      // In loop mode no choices go up: every way off them navigates, and the loop holds the step.
+      if (p.loop) return p;
       return p.choicesVisible ? p : { ...p, choicesVisible: true, cueSpent: true };
+    case "loop-restart": {
+      const node = p.loop ? findNode(show, p.nodeId) : undefined;
+      if (!node) return p;
+      return enter(node, typeof node.start === "number" ? node.start : 0, p.branch, true);
+    }
+    case "loop-off":
+      return p.loop ? { ...p, loop: false } : p;
   }
 }
 
 /** The mid-segment choice cue should fire now. */
 export function cueDue(p: Playback, node: ShowNode, t: number): boolean {
-  return !p.cueSpent && typeof node.showChoicesAt === "number" && t >= node.showChoicesAt;
+  return !p.loop && !p.cueSpent && typeof node.showChoicesAt === "number" && t >= node.showChoicesAt;
 }
 
 /** An ENDED event from YouTube is the segment's real end: the segment has started, and when it
