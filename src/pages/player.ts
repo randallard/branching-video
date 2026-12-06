@@ -5,7 +5,16 @@
 import { normalizeConfig } from "../core/config.ts";
 import type { EndScreen, ShowConfig, ShowNode } from "../core/config.ts";
 import { menuSections } from "../core/menu.ts";
-import { cueDue, endIsReal, initialPlayback, pastEnd, reducePlayback, seekFits } from "../core/playback.ts";
+import {
+  continuesInto,
+  cueDue,
+  endIsReal,
+  initialPlayback,
+  playsOnFrom,
+  reachedEnd,
+  reducePlayback,
+  staleRead,
+} from "../core/playback.ts";
 import type { PlaybackAction } from "../core/playback.ts";
 import { segmentEndAction } from "../core/routing.ts";
 import { escapeHtml } from "../core/text.ts";
@@ -22,15 +31,18 @@ const CONFIG_URL =
   cfgParam && !/^[a-z]+:/i.test(cfgParam) && !cfgParam.startsWith("//") ? cfgParam : "config.json";
 // Story C1 (ADR-0039): `&loop=1#<nodeId>` replays that one step until the viewer turns it off.
 const LOOP_REQUESTED = new URLSearchParams(location.search).get("loop") === "1";
-const POLL_INTERVAL_MS = 250;
+// The player ends every step itself (ADR-0041), so this sets how late an end can be. YouTube's
+// getCurrentTime moves every 10 ms or so (measured 2026-12-06).
+const POLL_INTERVAL_MS = 50;
 const COUNTDOWN_TICK_MS = 50;
 
 let config: ShowConfig | null = null;
 const nodeMap = new Map<string, ShowNode>();
 let ytPlayer: YTPlayer | null = null;
-// The `endSeconds` YouTube holds for the loaded video, set by the last loadVideoById and kept
-// across seeks. A mirror of the player's own state, not the viewer's position.
-let heldEnd: number | null = null;
+// The clock just before the last seek or load. Real YouTube's first reading after one is still this
+// value (staleRead), so the poll skips readings equal to it until the clock moves. A mirror of
+// YouTube's state, not the viewer's position.
+let seekedFrom: number | null = null;
 // Where the viewer is (ADR-0036): changed only through dispatch. The timers below are effects.
 let playback = initialPlayback;
 let choiceTimer: ReturnType<typeof setInterval> | null = null; // countdown (advances only while playing/ended)
@@ -142,12 +154,19 @@ function onPlayerReady(): void {
 
 function onPlayerStateChange(e: { data: number }): void {
   if (e.data === YT_STATE.PLAYING) {
+    // Held at a step's end (choices, an end screen): YouTube's own play button would run the
+    // video on into whatever follows, so it stays paused until the viewer answers.
+    if (playback.held) {
+      ytPlayer?.pauseVideo?.();
+      return;
+    }
     dispatch({ type: "playing" });
     startPolling();
   } else if (e.data === YT_STATE.ENDED) {
     stopPolling();
-    // YouTube fires spurious ENDEDs during loadVideoById, and seekTo() from ENDED can re-fire one
-    // at the old time; wait for the real end.
+    // The end of the whole video (no step is given an endSeconds, ADR-0041). YouTube fires
+    // spurious ENDEDs during loadVideoById, and seekTo() from ENDED can re-fire one at the old time;
+    // wait for the real end.
     if (!endIsReal(playback, currentNode(), currentTime())) return;
     onSegmentEnded();
   }
@@ -168,13 +187,15 @@ function pollTick(): void {
   const t = currentTime();
   const node = currentNode();
   if (!node || t === null) return;
+  // Right after a seek or load, real YouTube still reports the old clock for a reading or so.
+  if (staleRead(seekedFrom, t)) return;
+  seekedFrom = null;
 
   // Mid-segment choice cue
   if (cueDue(playback, node, t)) showChoices(node);
 
-  // Backstop end detection — YouTube usually fires ENDED at endSeconds, but on slow loads /
-  // certain browsers it can miss. Trigger ourselves if we've sailed past `end` without it.
-  if (pastEnd(node, t)) {
+  // The step's end: YouTube plays on through it, so the player ends the step (ADR-0041).
+  if (reachedEnd(node, t)) {
     stopPolling();
     onSegmentEnded();
   }
@@ -270,17 +291,21 @@ function enter(action: PlaybackAction): void {
   // node.start, or the branch point on resume.
   const startSec = playback.startAt;
 
-  // If we're already on this videoId and the segment ends exactly where YouTube's held end will
-  // stop it, just seek: no reload flash (a loop's restart, a replay). Anything else reloads with
-  // its own start and end, because YouTube keeps the held end across seeks (seekFits, ADR-0040).
+  // One load per video, with no endSeconds: the player ends each step itself, so moving between
+  // steps of a video is never a reload, and never a black frame (ADR-0041). A step that starts
+  // where the clock already is (the next step in the video) doesn't even seek.
   const currentData = ytPlayer.getVideoData ? ytPlayer.getVideoData() : null;
   const sameVideo = currentData?.video_id === videoId;
+  const t = currentTime();
 
-  if (sameVideo && seekFits(heldEnd, startSec, node.end)) {
+  if (sameVideo) {
     // Only pre-arm readiness if the player is already PLAYING — otherwise we'd race
     // against a spurious ENDED that can fire when seekTo() is called from ENDED state.
     const stateBefore = playerState() ?? -1;
-    ytPlayer.seekTo?.(startSec, true);
+    if (!playsOnFrom(t, startSec)) {
+      seekedFrom = t;
+      ytPlayer.seekTo?.(startSec, true);
+    }
     ytPlayer.playVideo?.();
     if (stateBefore === YT_STATE.PLAYING) {
       dispatch({ type: "playing" });
@@ -288,12 +313,8 @@ function enter(action: PlaybackAction): void {
     }
     // Otherwise: wait for the real PLAYING state event to make it ready + start polling.
   } else {
-    heldEnd = typeof node.end === "number" ? node.end : null;
-    ytPlayer.loadVideoById?.({
-      videoId,
-      startSeconds: startSec,
-      ...(typeof node.end === "number" ? { endSeconds: node.end } : {}),
-    });
+    seekedFrom = t;
+    ytPlayer.loadVideoById?.({ videoId, startSeconds: startSec });
     ytPlayer.playVideo?.();
   }
 
@@ -325,8 +346,20 @@ function onSegmentEnded(): void {
     return;
   }
 
-  // If mid-segment choices are already visible, the countdown owns the next step.
-  if (playback.choicesVisible) return;
+  // Already chosen: a choice that plays on, or a resume past the cue. Play on into it (ADR-0041).
+  if (playback.next !== null) {
+    navigateTo(playback.next);
+    return;
+  }
+
+  // Mid-segment choices still up at the end: the default, if there is one, is what the countdown
+  // was counting to; otherwise wait here for the viewer.
+  if (playback.choicesVisible) {
+    const def = node.choices.find((c) => c.default);
+    if (def) choose(node, def.target);
+    else hold();
+    return;
+  }
 
   const action = segmentEndAction(config, node, playback.branch !== null);
   switch (action.kind) {
@@ -339,15 +372,44 @@ function onSegmentEnded(): void {
       navigateTo(action.nodeId);
       return;
     case "end-screen":
+      hold();
       showEndScreen(action.endScreen);
       return;
     case "wrap": // Last node without an end screen: a simple replay
+      hold();
       showEndScreen({ heading: "That's a wrap.", links: [{ label: "Watch again", target: node.id }] });
       return;
     case "choices":
+      hold();
       showChoices(node);
       return;
   }
+}
+
+/** Pause at the step's end to wait on the viewer: YouTube would otherwise play on (ADR-0041). */
+function hold(): void {
+  dispatch({ type: "hold" });
+  if (playback.held) ytPlayer?.pauseVideo?.();
+}
+
+/** The viewer's (or the countdown's) answer to the step's choices. A target that starts where this
+ * step ends is answered by playing on: the choices go, and the step plays out into it (ADR-0041). */
+function choose(node: ShowNode, targetId: string): void {
+  const target = nodeMap.get(targetId);
+  const t = currentTime();
+  if (
+    config &&
+    target &&
+    continuesInto(config, node, target) &&
+    t !== null &&
+    typeof node.end === "number" &&
+    t < node.end
+  ) {
+    dispatch({ type: "commit", nodeId: targetId });
+    clearChoices();
+    return;
+  }
+  navigateTo(targetId);
 }
 
 // ── Choice UI ─────────────────────────────────
@@ -355,6 +417,8 @@ function onSegmentEnded(): void {
 function showChoices(node: ShowNode): void {
   clearChoices();
   dispatch({ type: "show-choices" });
+  // Loop mode, or a step whose next is already chosen, puts up no choices.
+  if (!playback.choicesVisible) return;
 
   // Mid-segment: countdown runs until `end` is reached.
   // End-of-segment: fall back to configured choiceDisplaySeconds.
@@ -376,7 +440,7 @@ function showChoices(node: ShowNode): void {
     btn.onclick = () => {
       // Analytics hook:
       // gtag('event', 'choice_click', { from: node.id, to: choice.target, label: choice.label });
-      navigateTo(choice.target);
+      choose(node, choice.target);
     };
     $choices.appendChild(btn);
   }
@@ -386,7 +450,7 @@ function showChoices(node: ShowNode): void {
   if (defaultChoice && displaySeconds > 0) {
     $cdWrap.style.display = "block";
     startCountdown(displaySeconds, () => {
-      navigateTo(defaultChoice.target);
+      choose(node, defaultChoice.target);
     });
   } else {
     $cdWrap.style.display = "none";
@@ -408,10 +472,10 @@ function startCountdown(durationSec: number, onComplete: () => void): void {
     const dt = now - lastTick;
     lastTick = now;
 
-    // Advance only when the video is playing or ended.
-    // Pausing, buffering, or cued freezes the countdown.
+    // Advance only when the video is playing, ended, or held at the step's end by the player.
+    // The viewer pausing, buffering, or cued freezes the countdown.
     const state = playerState() ?? YT_STATE.PLAYING;
-    if (state === YT_STATE.PLAYING || state === YT_STATE.ENDED) elapsedMs += dt;
+    if (playback.held || state === YT_STATE.PLAYING || state === YT_STATE.ENDED) elapsedMs += dt;
 
     const fraction = Math.min(elapsedMs / durationMs, 1);
     $cdBar.style.transform = `scaleX(${String(1 - fraction)})`;

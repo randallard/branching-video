@@ -277,6 +277,11 @@ export async function ytState(page: Page): Promise<number> {
   return page.evaluate(() => (window as unknown as FakeWindow).__ytPlayer?.state ?? -99);
 }
 
+/** Every seek and load the player has asked the fake for, oldest first. */
+export async function ytCalls(page: Page): Promise<string[]> {
+  return page.evaluate(() => [...((window as unknown as { __ytCalls?: string[] }).__ytCalls ?? [])]);
+}
+
 export async function ytPause(page: Page): Promise<void> {
   await page.evaluate(() => {
     (window as unknown as FakeWindow).__ytPlayer?.pauseVideo();
