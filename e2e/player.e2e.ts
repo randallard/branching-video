@@ -171,7 +171,8 @@ test("a step resumed from an aside stops at its own end, not the aside's (ADR-00
   await ytRate(page, 20);
   await expect(choices(page)).toHaveText(["Deep dive"]);
   await page.waitForTimeout(1000);
-  expect(await ytTime(page)).toBeLessThanOrEqual(20.5);
+  // The fake steps 1 s per 50 ms tick at 20×, so the player can stop up to one tick past 20.
+  expect(await ytTime(page)).toBeLessThanOrEqual(21);
 });
 
 test("a default aside shows Skip → back to main, which returns to the main line", async ({ app: { page } }) => {
