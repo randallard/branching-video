@@ -1,10 +1,12 @@
 # Progress & Status
 
-_Last updated: 2026-12-04_
+_Last updated: 2026-12-06_
 
 ## Status / next
 
 **Standards:** last compliance review 2026-11-01: compliant on the #40/#41/#44 stack tip apart from currency, 3 gaps (ADR-1019 and its skill text not inherited; no `.env.example`; Renovate #43 proposes TypeScript 7 against ADR-1010), all 3 fixed on `compliance-2026-11-01` ([note](compliance/2026-11-01.md))
+
+**2026-12-06 (1): seamless cuts, one load per video** ([journal](journal/2026-12-06-1-seamless-cuts.md), [ADR-0041](adr/0041-one-load-per-video-and-the-player-ends-each-step.md), supersedes ADR-0040). Ryan picked Q1 option B. Each video now loads once with no `endSeconds`, and the player ends every step itself, polling at 50 ms. Neighbouring steps play on with no seek, and other cuts are seeks, which keep the last frame on screen with no black. Continue takes the buttons down and plays on (`commit`). The way back from a deep dive resumes at the click point and plays on into the default (this answers Q2). A step's end with choices or an end screen pauses the video (`hold`). The backstop is gone (Q3). The studio's arrow-key seeks no longer read YouTube's stale post-seek clock. 170 unit, 86 e2e (3 clean runs). Walked on real YouTube: ends land 10–40 ms late, with no black frame. **On branch `seamless-cuts` (`147f17c`).** **Next:** PR and merge (by hand, or turn on auto-merge for it); then C2 (cycle-in).
 
 **2026-12-04 (5): C1 and the cut fix merged.** C1 is #78 (`faa4890`) and the cut fix is #80 (`eeb058d`). #80 was brought up to date with main after #78, keeping both sides of the PROGRESS and ADR-index conflict; together they give 169 unit and 81 e2e tests. **Open:** Q1–Q3 in [journal 2026-12-04-4](journal/2026-12-04-4-a-step-seeks-only-when-the-held-end-is-its-own.md): the reload flash at a cut, a resumed step's choices waiting with no countdown, and the backstop's overrun. The repo's "Allow auto-merge" setting is now on (Ryan, 2026-12-04; the option ADR-1023 leaves to the repo), so Renovate's routine PRs merge as soon as their required checks pass, and `gh pr merge --auto` queues a merge. **Next:** Ryan answers Q1–Q3; cycle-in's C2 builds on C1; the open Renovate PRs (#53, #67, #74, #77, #79).
 

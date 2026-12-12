@@ -2,7 +2,16 @@ import { describe, expect, it } from "vitest";
 import fc from "fast-check";
 import type { ShowConfig, ShowNode } from "./config.ts";
 import { arbitraryConfig } from "./arbitraries.test-util.ts";
-import { cueDue, endIsReal, initialPlayback, pastEnd, reducePlayback, seekFits } from "./playback.ts";
+import {
+  continuesInto,
+  cueDue,
+  endIsReal,
+  initialPlayback,
+  playsOnFrom,
+  reachedEnd,
+  reducePlayback,
+  staleRead,
+} from "./playback.ts";
 import type { Playback, PlaybackAction } from "./playback.ts";
 
 // Ids overlap arbitraryConfig's, plus one no show has, so some navigations miss.
@@ -16,7 +25,9 @@ const action: fc.Arbitrary<PlaybackAction> = fc.oneof(
     },
     { requiredKeys: ["type", "nodeId", "at"] }
   ),
+  fc.record({ type: fc.constant("commit" as const), nodeId: fc.constantFrom("intro", "a", "b", "c", "aside", "end") }),
   fc.constantFrom<PlaybackAction>(
+    { type: "hold" },
     { type: "resume" },
     { type: "playing" },
     { type: "show-choices" },
@@ -263,59 +274,98 @@ describe("the page's questions", () => {
     expect(endIsReal(ready, { id: "x", title: "", choices: [] }, 999)).toBe(true);
   });
 
-  it("calls the backstop just past `end`", () => {
-    expect(pastEnd(node, 20.2)).toBe(false);
-    expect(pastEnd(node, 20.25)).toBe(true);
-    expect(pastEnd({ id: "x", title: "", choices: [] }, 1e6)).toBe(false);
+  it("ends a step exactly at `end`, and never one without an end (ADR-0041)", () => {
+    expect(reachedEnd(node, 19.99)).toBe(false);
+    expect(reachedEnd(node, 20)).toBe(true);
+    expect(reachedEnd({ id: "x", title: "", choices: [] }, 1e6)).toBe(false);
   });
 });
 
-describe("seekFits: seek or reload (ADR-0040)", () => {
-  const time = fc.integer({ min: 0, max: 600 });
-  const maybeEnd = fc.option(time, { nil: undefined });
-  const held = fc.option(time, { nil: null });
-
-  it("a seek is allowed only when YouTube will stop the video at the segment's own end", () => {
+// ADR-0041: the video is loaded once with no end, the player ends every step itself, and a choice
+// that starts where the step ends is answered by playing on.
+describe("play on, hold, commit (ADR-0041)", () => {
+  it("has nothing chosen and nothing held on entering a step, except a resume past the cue", () => {
     fc.assert(
-      fc.property(held, time, maybeEnd, (h, start, end) => {
-        if (!seekFits(h, start, end)) return;
-        expect(end ?? null).toBe(h);
-        if (h !== null) expect(start).toBeLessThan(h);
+      fc.property(sequences, ([config, actions]) => {
+        for (const { before, action: a, after } of trace(config, actions)) {
+          if (a.type === "navigate" || (a.type === "loop-restart" && after !== before)) {
+            expect(after.next).toBeNull();
+            expect(after.held).toBe(false);
+          }
+          if (a.type === "resume" && after !== before) {
+            expect(after.held).toBe(false);
+            const node = lastNode(config, after.nodeId);
+            if (!node) throw new Error("resumed a node that isn't in the show");
+            const pastCue = typeof node.showChoicesAt === "number" && after.startAt >= node.showChoicesAt;
+            const def = node.choices.find((c) => c.default === true)?.target ?? null;
+            expect(after.next).toBe(pastCue ? def : null);
+          }
+        }
       })
     );
   });
 
-  it("a segment starting at or past the held end always reloads", () => {
+  it("commits only while choices are up, and committing takes them down", () => {
     fc.assert(
-      fc.property(time, time, maybeEnd, (h, extra, end) => {
-        expect(seekFits(h, h + extra, end)).toBe(false);
+      fc.property(sequences, ([config, actions]) => {
+        for (const { before, action: a, after } of trace(config, actions)) {
+          // Every entry sets `next` afresh; within a step, only a commit changes it.
+          const entry = a.type === "navigate" || a.type === "resume" || a.type === "loop-restart";
+          if (after.next !== before.next && !entry) expect(a.type).toBe("commit");
+          if (a.type !== "commit") continue;
+          if (!before.choicesVisible) expect(after).toBe(before);
+          else expect(after).toMatchObject({ choicesVisible: false, next: a.nodeId, nodeId: before.nodeId });
+        }
       })
     );
   });
 
-  it("a segment ending anywhere but the held end always reloads", () => {
+  it("holds only by `hold`, never in loop mode, and never changes the step", () => {
     fc.assert(
-      fc.property(held, time, maybeEnd, (h, start, end) => {
-        fc.pre((end ?? null) !== h);
-        expect(seekFits(h, start, end)).toBe(false);
+      fc.property(sequences, ([config, actions]) => {
+        for (const { before, action: a, after } of trace(config, actions)) {
+          if (!before.held && after.held) expect(a.type).toBe("hold");
+          if (after.loop) expect(after.held).toBe(false);
+          if (a.type === "hold") expect(after.nodeId).toBe(before.nodeId);
+        }
       })
     );
   });
 
-  it("restarting a segment in its own load (a loop, a replay) never reloads", () => {
+  it("plays on from the clock only when it's at the step's start", () => {
     fc.assert(
-      fc.property(time, fc.integer({ min: 1, max: 600 }), (start, len) => {
-        const end = start + len;
-        expect(seekFits(end, start, end)).toBe(true);
-        expect(seekFits(null, start, undefined)).toBe(true);
-      })
+      fc.property(
+        fc.option(fc.double({ min: 0, max: 5000, noNaN: true }), { nil: null }),
+        fc.double({ min: 0, max: 5000, noNaN: true }),
+        (t, start) => {
+          expect(playsOnFrom(t, start)).toBe(t !== null && Math.abs(t - start) <= 0.5);
+        }
+      )
     );
   });
 
-  it("the cuts that broke on real YouTube reload", () => {
-    // chapter-1 (held end 60) to chapter-2 (60–90): the seek landed on the held end.
-    expect(seekFits(60, 60, 90)).toBe(false);
-    // The aside (held end 110) back to chapter-1 at 52 (ends 60): it played on past 60.
-    expect(seekFits(110, 52, 60)).toBe(false);
+  it("continues into a step only in the same video, from where the first one ends", () => {
+    const at = (id: string, start: number, end: number, videoId?: string): ShowNode => ({
+      id,
+      title: "",
+      choices: [],
+      start,
+      end,
+      ...(videoId ? { videoId } : {}),
+    });
+    const bbb: ShowConfig = { title: "", startNode: "c1", masterVideoId: "M", nodes: [] };
+    const chapter1 = at("c1", 30, 60);
+    expect(continuesInto(bbb, chapter1, at("c2", 60, 90))).toBe(true);
+    expect(continuesInto(bbb, chapter1, at("aside", 90, 110))).toBe(false);
+    expect(continuesInto(bbb, chapter1, at("other", 60, 90, "X"))).toBe(false);
+    expect(continuesInto(bbb, { ...chapter1, end: undefined }, at("c2", 60, 90))).toBe(false);
+    // The default aside (110–130) returning to the outro (130–160) plays straight on.
+    expect(continuesInto(bbb, at("aside-default", 110, 130), at("outro", 130, 160))).toBe(true);
+  });
+
+  it("treats a reading equal to the pre-seek clock as stale, and nothing else", () => {
+    expect(staleRead(34.53, 34.53)).toBe(true);
+    expect(staleRead(34.53, 100)).toBe(false);
+    expect(staleRead(null, 34.53)).toBe(false);
   });
 });

@@ -28,7 +28,11 @@ The preview runs on **4299** (`E2E_PORT` to change it), so a run never touches t
   `window.__ytRate` seconds per second (`ytRate(page, 200)` to fast-forward), and `ytJump(page, t)`
   moves it without a seek. A segment loaded with `endSeconds` fires ENDED when it gets there; a
   `seekTo` keeps that end, as real YouTube does, and a seek to or past it ends the video and falls
-  back to 0 ([ADR-0040](../docs/adr/0040-a-step-seeks-only-when-the-held-end-is-its-own.md)). It is a *model* of
+  back to 0 ([ADR-0040](../docs/adr/0040-a-step-seeks-only-when-the-held-end-is-its-own.md)). The player no
+  longer passes `endSeconds` ([ADR-0041](../docs/adr/0041-one-load-per-video-and-the-player-ends-each-step.md)),
+  but the model stays. As on real YouTube, the first reading after a seek or load is still the old
+  clock, and every seek and load is logged to `window.__ytCalls` (`ytCalls(page)`), so a test can
+  tell a cut that played on from one that sought or reloaded. It is a *model* of
   YouTube's API. Passing against it shows the routing logic is right given the model, not that
   YouTube agrees, which is why real playback is on the manual list below.
 - Two-device tests (`two-devices.e2e.ts`) use one browser context per device, each with its own

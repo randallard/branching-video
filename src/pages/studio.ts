@@ -3,6 +3,7 @@ import { isLegacyBackup, normalizeConfig } from "../core/config.ts";
 import type { Choice, ShowConfig, ShowNode } from "../core/config.ts";
 import { serialize, toFileText } from "../core/serialize.ts";
 import { parseShowHash } from "../core/handoff.ts";
+import { staleRead } from "../core/playback.ts";
 import { playOnOverlaps } from "../core/routing.ts";
 import type { PlayOnOverlap } from "../core/routing.ts";
 import { escapeHtml, extractVideoId, fmtTime, slugify, uniqueId } from "../core/text.ts";
@@ -229,9 +230,16 @@ function onYTReady(yt: NonNullable<Window["YT"]>): void {
   });
 }
 
+// The last seek, from and to: real YouTube's first reading after a seek is still the old clock, so
+// a second arrow press straight after the first would start from the wrong place (staleRead).
+let lastSeek: { from: number; to: number } | null = null;
+
 function currentTime(): number {
   if (!ytReady || !ytPlayer?.getCurrentTime) return 0;
-  return ytPlayer.getCurrentTime();
+  const t = ytPlayer.getCurrentTime();
+  if (lastSeek && staleRead(lastSeek.from, t)) return lastSeek.to;
+  lastSeek = null;
+  return t;
 }
 
 function startTcInterval(): void {
@@ -280,7 +288,14 @@ function togglePlay(): void {
 }
 function seek(delta: number): void {
   if (!ytReady) return;
-  ytPlayer?.seekTo?.(Math.max(0, currentTime() + delta), true);
+  seekToTime(Math.max(0, currentTime() + delta));
+}
+/** Seek, remembering where from, so the stale reading straight after is read as the target. */
+function seekToTime(to: number): void {
+  if (!ytPlayer) return;
+  const before = ytPlayer.getCurrentTime?.() ?? null;
+  ytPlayer.seekTo?.(to, true);
+  lastSeek = before === null ? null : { from: before, to };
 }
 
 // ── Mark node start ───────────────────────────────────────────────────────────
@@ -349,7 +364,7 @@ function renderTable(): void {
       const seekEl = e.target instanceof Element ? e.target.closest<HTMLElement>("[data-seek]") : null;
       if (seekEl) {
         const t = parseFloat(seekEl.dataset["seek"] ?? "");
-        if (ytReady && !Number.isNaN(t)) ytPlayer?.seekTo?.(t, true);
+        if (ytReady && !Number.isNaN(t)) seekToTime(t);
         return;
       }
       selectedId = n.id;

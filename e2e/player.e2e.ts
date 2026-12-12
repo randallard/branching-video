@@ -1,7 +1,10 @@
 // Playback routing against the fake IFrame API: segment ends, choices, countdown, asides, end
 // screens, the chapter menu and history navigation.
 import type { Page } from "@playwright/test";
-import { expect, test, ytJump, ytPause, ytPlay, ytRate, ytReady, ytTime } from "./support/app.ts";
+import { expect, test, ytCalls, ytJump, ytPause, ytPlay, ytRate, ytReady, ytState, ytTime } from "./support/app.ts";
+
+const PLAYING = 1;
+const PAUSED = 2;
 
 async function play(page: Page, show: string, hash = ""): Promise<void> {
   await page.goto(`player.html?config=e2e-fixtures/${show}${hash}`);
@@ -90,16 +93,31 @@ test("clicking a choice goes to its target", async ({ app: { page } }) => {
   expect(await ytTime(page)).toBeGreaterThanOrEqual(20);
 });
 
-test("pausing freezes the choice countdown", async ({ app: { page } }) => {
-  await play(page, "branching.json");
-  await ytJump(page, 9.9);
+test("pausing freezes a mid-segment choice countdown", async ({ app: { page } }) => {
+  await play(page, "seamless.json", "#chapter-1");
+  await ytJump(page, 50.5);
   await expect(choices(page)).toHaveCount(2);
   await ytPause(page);
-  await page.waitForTimeout(2000); // twice the 1 s countdown
-  await expect(nodeTitle(page)).toHaveText("Intro");
-  await expect(choices(page)).toHaveCount(2);
+  const bar = page.locator("#countdown-bar");
+  const frozen = await bar.getAttribute("style");
+  await page.waitForTimeout(1000);
+  expect(await bar.getAttribute("style")).toBe(frozen);
+  await expect(nodeTitle(page)).toHaveText(/Chapter 1/);
+});
+
+// ADR-0041: YouTube is never given an endSeconds, so the player holds the video at a step's end
+// while it waits on the viewer, and the countdown runs while it's held.
+test("a step's end holds the video under its choices, and the countdown still runs", async ({ app: { page } }) => {
+  await play(page, "branching.json");
+  await ytJump(page, 9.9);
+  await expect(choices(page)).toHaveText(["Left", "Right"]);
+  await expect.poll(() => ytState(page)).toBe(PAUSED);
+  expect(await ytTime(page)).toBeLessThan(10.2);
+  // YouTube's own play button doesn't run the video on under the choices.
   await ytPlay(page);
+  await expect.poll(() => ytState(page)).toBe(PAUSED);
   await expect(nodeTitle(page)).toHaveText("Left path", { timeout: 5000 });
+  await expect.poll(() => ytState(page)).toBe(PLAYING);
 });
 
 test("mid-segment choices appear at showChoicesAt, with no countdown when there's no default", async ({
@@ -139,19 +157,22 @@ test("an aside that reaches its end resumes at the branch point on its own", asy
   expect(Math.abs((await ytTime(page)) - 13)).toBeLessThan(1.5);
 });
 
-test("a step resumed from an aside stops at its own end, not the aside's (ADR-0040)", async ({ app: { page } }) => {
+test("a step resumed from an aside stops at its own end, not the aside's (ADR-0040, ADR-0041)", async ({
+  app: { page },
+}) => {
   await play(page, "branching.json", "#left");
   await ytJump(page, 13);
   await page.locator("#choices .choice-btn", { hasText: "Deep dive" }).click();
   await expect(nodeTitle(page)).toHaveText("The dive");
   await ytJump(page, 60.5);
   await expect(nodeTitle(page)).toHaveText("Left path");
-  // The aside was loaded with endSeconds 60; "Left path" ends at 20. Played on, it must stop
-  // there with its choice up, not run on toward 60 (it did on real YouTube, journal 2026-12-04-4).
+  // "Left path" ends at 20, and its one choice has no default. Played on, it must stop there with
+  // its choice up, not run on toward the aside at 50 (it did on real YouTube, journal 2026-12-04-4).
   await ytRate(page, 20);
   await expect(choices(page)).toHaveText(["Deep dive"]);
   await page.waitForTimeout(1000);
-  expect(await ytTime(page)).toBeLessThanOrEqual(20.5);
+  // The fake steps 1 s per 50 ms tick at 20×, so the player can stop up to one tick past 20.
+  expect(await ytTime(page)).toBeLessThanOrEqual(21);
 });
 
 test("a default aside shows Skip → back to main, which returns to the main line", async ({ app: { page } }) => {
@@ -285,4 +306,66 @@ test("loop=1 without a step plays normally from the start node", async ({ app: {
   await expect(page.locator("#loop-btn")).toBeHidden();
   await ytJump(page, 9.9);
   await expect(choices(page)).toHaveText(["Left", "Right"]);
+});
+
+// ADR-0041: one load per video. Steps of the same video play on or seek; nothing reloads.
+test.describe("seamless cuts (ADR-0041)", () => {
+  test("Continue takes the choices down and the step plays on into the next, with no seek or reload", async ({
+    app: { page },
+  }) => {
+    await play(page, "seamless.json", "#chapter-1");
+    await ytJump(page, 50.5);
+    await expect(choices(page)).toHaveCount(2);
+    const before = (await ytCalls(page)).length;
+    await page.locator("#choices .choice-btn", { hasText: "Continue" }).click();
+    await expect(choices(page)).toHaveCount(0);
+    // Still chapter 1, still playing: Continue doesn't jump to 60.
+    await expect(nodeTitle(page)).toHaveText(/Chapter 1/);
+    expect(await ytTime(page)).toBeLessThan(55);
+    expect(await ytState(page)).toBe(PLAYING);
+    await ytJump(page, 59.9);
+    await expect(nodeTitle(page)).toHaveText(/Chapter 2/);
+    expect(await ytState(page)).toBe(PLAYING);
+    expect((await ytCalls(page)).slice(before)).toEqual([]);
+  });
+
+  test("the countdown's default plays on the same way", async ({ app: { page } }) => {
+    await play(page, "seamless.json", "#chapter-1");
+    await ytJump(page, 50.5);
+    await expect(choices(page)).toHaveCount(2);
+    const before = (await ytCalls(page)).length;
+    await ytRate(page, 10);
+    await expect(nodeTitle(page)).toHaveText(/Chapter 2/, { timeout: 5000 });
+    expect((await ytCalls(page)).slice(before)).toEqual([]);
+  });
+
+  test("a deep dive and the way back are seeks, and back past the cue it plays on into the default", async ({
+    app: { page },
+  }) => {
+    await play(page, "seamless.json", "#chapter-1");
+    expect(await ytCalls(page)).toEqual(["load 30"]);
+    await ytJump(page, 52);
+    await page.locator("#choices .choice-btn", { hasText: "Deep dive" }).click();
+    await expect(nodeTitle(page)).toHaveText(/Aside/);
+    await ytJump(page, 109.9);
+    await expect(nodeTitle(page)).toHaveText(/Chapter 1/);
+    expect(Math.abs((await ytTime(page)) - 52)).toBeLessThan(1);
+    // The choices were answered by taking the aside: none come up again, and at 60 it plays on.
+    await ytJump(page, 59.9);
+    await expect(nodeTitle(page)).toHaveText(/Chapter 2/);
+    await expect(choices(page)).toHaveCount(0);
+    expect(await ytState(page)).toBe(PLAYING);
+    const calls = await ytCalls(page);
+    expect(calls.filter((c) => c.startsWith("load"))).toEqual(["load 30"]);
+    expect(calls).toHaveLength(3);
+    expect(calls[1]).toBe("seek 90");
+    expect(calls[2]).toMatch(/^seek 52(\.\d+)?$/);
+  });
+
+  test("a default aside plays straight on into the step it returns to", async ({ app: { page } }) => {
+    await play(page, "seamless.json", "#aside-default");
+    await ytJump(page, 129.9);
+    await expect(nodeTitle(page)).toHaveText(/Outro/);
+    expect(await ytCalls(page)).toEqual(["load 110"]);
+  });
 });

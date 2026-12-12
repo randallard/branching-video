@@ -28,6 +28,12 @@ export interface Playback {
   /** Loop mode (story C1, ADR-0039): a segment end replays this step instead of routing on, and
    * the mid-segment choice cue never fires. Any navigation ends it. */
   loop: boolean;
+  /** The step this one plays on into at its end, already chosen (ADR-0041): by a choice whose target
+   * starts where this step ends, or, on a resume past the cue, the step's default choice. */
+  next: string | null;
+  /** The player has paused the video at this step's end, to wait on its choices or end screen
+   * (ADR-0041). YouTube no longer stops it there. */
+  held: boolean;
 }
 
 export type PlaybackAction =
@@ -43,7 +49,13 @@ export type PlaybackAction =
   | { type: "loop-restart" }
   /** The player's control turns loop mode off: routing from this step goes back to normal. Loop
    * mode only starts with a navigation, so there's no "on". */
-  | { type: "loop-off" };
+  | { type: "loop-off" }
+  /** A choice on screen is answered by playing on: its target starts where this step ends, so the
+   * choices go and the video keeps playing into it (ADR-0041). */
+  | { type: "commit"; nodeId: string }
+  /** The step reached its end with something to wait on (choices, an end screen): the player has
+   * paused the video there. */
+  | { type: "hold" };
 
 export const initialPlayback: Playback = {
   nodeId: null,
@@ -53,10 +65,13 @@ export const initialPlayback: Playback = {
   cueSpent: false,
   choicesVisible: false,
   loop: false,
+  next: null,
+  held: false,
 };
 
-/** Seconds past `end` before the player stops waiting for YouTube's ENDED and ends it itself. */
-export const END_BACKSTOP_TOLERANCE = 0.25;
+/** How close, in seconds, the clock must be to a step's start for the step to begin without a
+ * seek, and how close one step's start must be to another's end to play on into it (ADR-0041). */
+export const PLAY_ON_SLACK = 0.5;
 
 /** The last node with this id, as the page's id map resolves a (validator-rejected) duplicate. */
 function findNode(show: ShowConfig, id: string | null): ShowNode | undefined {
@@ -65,7 +80,13 @@ function findNode(show: ShowConfig, id: string | null): ShowNode | undefined {
   return found;
 }
 
-function enter(node: ShowNode, startAt: number, branch: BranchPoint | null, loop = false): Playback {
+function enter(
+  node: ShowNode,
+  startAt: number,
+  branch: BranchPoint | null,
+  loop = false,
+  next: string | null = null
+): Playback {
   return {
     nodeId: node.id,
     startAt,
@@ -75,7 +96,14 @@ function enter(node: ShowNode, startAt: number, branch: BranchPoint | null, loop
     cueSpent: typeof node.showChoicesAt === "number" && startAt >= node.showChoicesAt,
     choicesVisible: false,
     loop,
+    next,
+    held: false,
   };
+}
+
+/** The target of a node's default choice, if it has one. */
+function defaultTarget(node: ShowNode): string | null {
+  return node.choices.find((c) => c.default === true)?.target ?? null;
 }
 
 export function reducePlayback(show: ShowConfig, p: Playback, action: PlaybackAction): Playback {
@@ -83,7 +111,7 @@ export function reducePlayback(show: ShowConfig, p: Playback, action: PlaybackAc
     case "navigate": {
       const node = findNode(show, action.nodeId);
       // A miss still ends loop mode: the viewer asked to leave the step.
-      if (!node) return { ...p, ready: false, choicesVisible: false, loop: false };
+      if (!node) return { ...p, ready: false, choicesVisible: false, loop: false, next: null, held: false };
       const from = findNode(show, p.nodeId);
       let branch: BranchPoint | null = null;
       if (node.isAside) {
@@ -98,13 +126,17 @@ export function reducePlayback(show: ShowConfig, p: Playback, action: PlaybackAc
     case "resume": {
       const anchor = p.branch && findNode(show, p.branch.nodeId);
       if (!p.branch || !anchor) return p;
-      return enter(anchor, p.branch.time, null);
+      // Back past the cue, the step's choices were answered by taking the aside: it plays on into
+      // its default at its end instead of asking again (ADR-0041).
+      const pastCue = typeof anchor.showChoicesAt === "number" && p.branch.time >= anchor.showChoicesAt;
+      return enter(anchor, p.branch.time, null, false, pastCue ? defaultTarget(anchor) : null);
     }
     case "playing":
       return p.ready ? p : { ...p, ready: true };
     case "show-choices":
       // In loop mode no choices go up: every way off them navigates, and the loop holds the step.
-      if (p.loop) return p;
+      // Nor once the step's next is chosen: the question is answered (ADR-0041).
+      if (p.loop || p.next !== null) return p;
       return p.choicesVisible ? p : { ...p, choicesVisible: true, cueSpent: true };
     case "loop-restart": {
       const node = p.loop ? findNode(show, p.nodeId) : undefined;
@@ -113,6 +145,11 @@ export function reducePlayback(show: ShowConfig, p: Playback, action: PlaybackAc
     }
     case "loop-off":
       return p.loop ? { ...p, loop: false } : p;
+    case "commit":
+      return p.choicesVisible ? { ...p, choicesVisible: false, next: action.nodeId } : p;
+    case "hold":
+      // A loop restarts at its end; it never waits there.
+      return p.loop || p.held || p.nodeId === null ? p : { ...p, held: true };
   }
 }
 
@@ -128,22 +165,28 @@ export function endIsReal(p: Playback, node: ShowNode | undefined, t: number | n
   return !(node && typeof node.end === "number" && t !== null && Math.abs(t - node.end) > 5);
 }
 
-/** The clock has sailed past `end` without YouTube firing ENDED. */
-export function pastEnd(node: ShowNode, t: number): boolean {
-  return typeof node.end === "number" && t >= node.end + END_BACKSTOP_TOLERANCE;
+/** The clock has reached the step's `end`. The player ends every step itself (ADR-0041): YouTube
+ * is never given an `endSeconds`, so it stops only at the end of the whole video. */
+export function reachedEnd(node: ShowNode, t: number): boolean {
+  return typeof node.end === "number" && t >= node.end;
 }
 
-/** Whether a segment can start with a seek in the video already loaded, instead of a reload.
- *
- * YouTube keeps the `endSeconds` a video was loaded with across seeks; only `loadVideoById` sets a
- * new one (journal 2026-12-04-3). A seek to or past that end ends the video and falls back to 0. A
- * segment that ends before it plays on past its own end, because nothing stops the video there
- * (journal 2026-12-04-4). So a seek is used only when YouTube will stop the video exactly at the
- * segment's end: the segment ends where the held end is, and starts before it. `heldEnd` is null
- * when the video was loaded with no end, and `end` is undefined for a segment that plays to the end
- * of its video. */
-export function seekFits(heldEnd: number | null, start: number, end: number | undefined): boolean {
-  const segmentEnd = end ?? null;
-  if (segmentEnd !== heldEnd) return false;
-  return heldEnd === null || start < heldEnd;
+/** A step starting at `start` can begin from the clock where it is, with no seek: the video is
+ * already there, as when one step plays on into the next (ADR-0041). */
+export function playsOnFrom(t: number | null, start: number): boolean {
+  return t !== null && Math.abs(t - start) <= PLAY_ON_SLACK;
+}
+
+/** `to` starts where `from` ends, in the same video, so reaching `from`'s end is reaching `to`. A
+ * choice of `to` while `from` plays is answered by playing on (ADR-0041). */
+export function continuesInto(show: ShowConfig, from: ShowNode, to: ShowNode): boolean {
+  const video = (n: ShowNode): string | undefined => n.videoId || show.masterVideoId;
+  if (typeof from.end !== "number" || video(from) !== video(to)) return false;
+  return Math.abs((to.start ?? 0) - from.end) <= PLAY_ON_SLACK;
+}
+
+/** The first reading after a seek on real YouTube is still the clock from before it (measured
+ * 2026-12-06, journal): a reading exactly equal to the pre-seek clock is that stale value. */
+export function staleRead(seekedFrom: number | null, t: number): boolean {
+  return seekedFrom !== null && t === seekedFrom;
 }

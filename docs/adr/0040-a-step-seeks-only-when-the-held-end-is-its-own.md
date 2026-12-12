@@ -1,5 +1,5 @@
 # ADR-0040: A step seeks only when YouTube's held `endSeconds` is its own end; otherwise it reloads
-- Status: Accepted
+- Status: Superseded by [ADR-0041](0041-one-load-per-video-and-the-player-ends-each-step.md)
 - Date: 2026-12-04
 - Deciders: Ryan
 
