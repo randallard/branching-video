@@ -1,10 +1,12 @@
 # Progress & Status
 
-_Last updated: 2026-12-06_
+_Last updated: 2026-12-13_
 
 ## Status / next
 
 **Standards:** last compliance review 2026-11-01: compliant on the #40/#41/#44 stack tip apart from currency, 3 gaps (ADR-1019 and its skill text not inherited; no `.env.example`; Renovate #43 proposes TypeScript 7 against ADR-1010), all 3 fixed on `compliance-2026-11-01` ([note](compliance/2026-11-01.md))
+
+**2026-12-13 (1): loop part of a video from its link (cycle-in's story O3b)** ([journal](journal/2026-12-13-1-loop-part-of-a-video-from-its-link.md), [ADR-0042](adr/0042-a-loop-link-carries-its-video-and-range.md)). `player.html?v=<id>&start=<t>&end=<t>&loop=1` loops that part of a YouTube video with no show file. The link becomes a one-step show in memory and goes through the same reducer and loop mode as C1. 181 unit, 90 e2e. Ryan watched it loop on his phone: *"looping works"*. **On branch `loop-from-link` (`ee225d6`), PR open.** **Next:** merge; then cycle-in's O1–O3 QuickStart, which makes these links. #82 (seamless cuts) merged 2026-12-12 as `9e94e7c`, so the "on branch" in the line below is out of date.
 
 **2026-12-06 (1): seamless cuts, one load per video** ([journal](journal/2026-12-06-1-seamless-cuts.md), [ADR-0041](adr/0041-one-load-per-video-and-the-player-ends-each-step.md), supersedes ADR-0040). Ryan picked Q1 option B. Each video now loads once with no `endSeconds`, and the player ends every step itself, polling at 50 ms. Neighbouring steps play on with no seek, and other cuts are seeks, which keep the last frame on screen with no black. Continue takes the buttons down and plays on (`commit`). The way back from a deep dive resumes at the click point and plays on into the default (this answers Q2). A step's end with choices or an end screen pauses the video (`hold`). The backstop is gone (Q3). The studio's arrow-key seeks no longer read YouTube's stale post-seek clock. 170 unit, 86 e2e (3 clean runs). Walked on real YouTube: ends land 10–40 ms late, with no black frame. **On branch `seamless-cuts` (`147f17c`).** **Next:** PR and merge (by hand, or turn on auto-merge for it); then C2 (cycle-in).
 
