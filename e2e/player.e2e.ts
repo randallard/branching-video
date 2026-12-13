@@ -308,6 +308,48 @@ test("loop=1 without a step plays normally from the start node", async ({ app: {
   await expect(choices(page)).toHaveText(["Left", "Right"]);
 });
 
+// Story O3b (ADR-0042): `?v=<id>&start=…&end=…` is a one-step show built from the link, no file.
+test.describe("a part of a video straight from its link (ADR-0042)", () => {
+  const VIDEO = "BBBBBBBBBBB";
+  const videoOf = (page: Page) =>
+    page.evaluate(() => (window as unknown as { __ytPlayer: { videoId: string | null } }).__ytPlayer.videoId);
+
+  test("loop=1 replays the part, with no choices and no hash needed", async ({ app: { page } }) => {
+    await page.goto(`player.html?v=${VIDEO}&start=1:30&end=100&loop=1&title=Bars%209%E2%80%9316`);
+    await ytReady(page);
+    await expect(page.locator("#show-title")).toHaveText("Bars 9–16");
+    await expect(page.locator("#loop-btn")).toBeVisible();
+    expect(await videoOf(page)).toBe(VIDEO);
+    await expect.poll(() => ytTime(page)).toBeGreaterThanOrEqual(90);
+
+    for (let i = 0; i < 2; i++) {
+      await ytJump(page, 99.9);
+      await expect.poll(() => ytTime(page)).toBeLessThan(95);
+      await expect.poll(() => ytTime(page)).toBeGreaterThanOrEqual(90);
+      await expect(choices(page)).toHaveCount(0);
+    }
+  });
+
+  test("without loop=1 the part plays once, to a wrap", async ({ app: { page } }) => {
+    await page.goto(`player.html?v=${VIDEO}&start=30&end=40`);
+    await ytReady(page);
+    await expect(page.locator("#loop-btn")).toBeHidden();
+    await ytJump(page, 39.9);
+    await expect(page.locator("#end-heading")).toHaveText("That's a wrap.");
+  });
+
+  test("a v that isn't a video id says so and plays nothing", async ({ app: { page } }) => {
+    await page.goto(`player.html?v=${encodeURIComponent("https://example.com/x")}&loop=1`);
+    await expect(page.locator("#status")).toContainText("isn't a YouTube video id");
+    expect(await page.evaluate(() => "__ytPlayer" in window)).toBe(false);
+  });
+
+  test("an end before the start says so", async ({ app: { page } }) => {
+    await page.goto(`player.html?v=${VIDEO}&start=50&end=20`);
+    await expect(page.locator("#status")).toContainText("The end time has to come after the start time.");
+  });
+});
+
 // ADR-0041: one load per video. Steps of the same video play on or seek; nothing reloads.
 test.describe("seamless cuts (ADR-0041)", () => {
   test("Continue takes the choices down and the step plays on into the next, with no seek or reload", async ({
