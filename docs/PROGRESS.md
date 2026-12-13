@@ -6,6 +6,19 @@ _Last updated: 2026-12-13_
 
 **Standards:** last compliance review 2026-11-01: compliant on the #40/#41/#44 stack tip apart from currency, 3 gaps (ADR-1019 and its skill text not inherited; no `.env.example`; Renovate #43 proposes TypeScript 7 against ADR-1010), all 3 fixed on `compliance-2026-11-01` ([note](compliance/2026-11-01.md))
 
+**🔴 TOP PRIORITY (Ryan, 2026-12-13): take the template's security-fix practice (ADR-1025) as soon as it lands, ahead of the dev steps below.** The template session (on Ryan's other machine) is drafting ADR-1025.
+- The practice:
+  - A fix at least a day old is a normal update.
+  - A fix less than a day old waits by default. It goes early only when the repo is exposed and it's urgent (on CISA's KEV list, or automatable to full control).
+  - Going early means the lowest fixed version, with its provenance and diff checked, and an exact-version exemption. Ryan merges it, and the exemption comes off the next day.
+- **Plan here, once the template commit is on `data` and GitHub:**
+  1. Copy ADR-1025 into `docs/adr/` (as ADRs 1018–1024 were) and add its row to the ADR index.
+  2. In `renovate.json`, make security PRs keep the 1-day wait. Renovate's vulnerability PRs skip `minimumReleaseAge` by default. Use the template's exact setting.
+  3. Add the template's warning to `pnpm-workspace.yaml`: `pnpm audit --fix` can add `minimumReleaseAgeExclude` entries by itself. There are none today.
+  4. Take the template's new supply-chain text into `.claude/skills/project-conventions/SKILL.md`.
+  5. Write a journal entry and update PROGRESS. Then a PR with auto-merge.
+- **Checked 2026-12-13:** `pnpm audit` is clean. There are no audit ignores, no `minimumReleaseAgeExclude`, and both age gates are at 1 day. So no lockfile fix is needed here, unlike the-lot and square-one.
+
 **2026-12-13 (1): loop part of a video from its link (cycle-in's story O3b)** ([journal](journal/2026-12-13-1-loop-part-of-a-video-from-its-link.md), [ADR-0042](adr/0042-a-loop-link-carries-its-video-and-range.md)). `player.html?v=<id>&start=<t>&end=<t>&loop=1` loops that part of a YouTube video with no show file. The link becomes a one-step show in memory and goes through the same reducer and loop mode as C1. 181 unit, 90 e2e. Ryan watched it loop on his phone: *"looping works"*. **On branch `loop-from-link` (`ee225d6`), PR open.** **Next:** merge; then cycle-in's O1–O3 QuickStart, which makes these links. #82 (seamless cuts) merged 2026-12-12 as `9e94e7c`, so the "on branch" in the line below is out of date.
 
 **2026-12-06 (1): seamless cuts, one load per video** ([journal](journal/2026-12-06-1-seamless-cuts.md), [ADR-0041](adr/0041-one-load-per-video-and-the-player-ends-each-step.md), supersedes ADR-0040). Ryan picked Q1 option B. Each video now loads once with no `endSeconds`, and the player ends every step itself, polling at 50 ms. Neighbouring steps play on with no seek, and other cuts are seeks, which keep the last frame on screen with no black. Continue takes the buttons down and plays on (`commit`). The way back from a deep dive resumes at the click point and plays on into the default (this answers Q2). A step's end with choices or an end screen pauses the video (`hold`). The backstop is gone (Q3). The studio's arrow-key seeks no longer read YouTube's stale post-seek clock. 170 unit, 86 e2e (3 clean runs). Walked on real YouTube: ends land 10–40 ms late, with no black frame. **On branch `seamless-cuts` (`147f17c`).** **Next:** PR and merge (by hand, or turn on auto-merge for it); then C2 (cycle-in).
