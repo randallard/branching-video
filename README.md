@@ -320,6 +320,7 @@ This is intentionally minimal. Some natural next steps:
 - **Progress memory** — `localStorage` can remember which nodes a viewer has seen across sessions
 - **Chapter menu** — a sidebar nav built from `config.json` titles
 - **Viewer-path analytics** — log node sequences to a free [Supabase](https://supabase.com) table
+- **Loop part of any video, no show needed** — `player.html?v=<videoId>&start=1:30&end=1:45&loop=1` loops that part of a YouTube video. Times are seconds or `m:ss`; leave out `end` for the video's own end, and `loop=1` to play it once. `&title=` names it. See [ADR-0042](docs/adr/0042-a-loop-link-carries-its-video-and-range.md).
 - **Multiple shows** — drop config files in `public/live/` and the player loads any of them via `player.html?config=live/show2.json`; the landing page (`index.html`) and the editor's **Configs** menu both list that folder
 
 ---

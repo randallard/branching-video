@@ -5,6 +5,7 @@
 import { normalizeConfig } from "../core/config.ts";
 import type { EndScreen, ShowConfig, ShowNode } from "../core/config.ts";
 import { menuSections } from "../core/menu.ts";
+import { quickLoop } from "../core/quickloop.ts";
 import {
   continuesInto,
   cueDue,
@@ -31,6 +32,8 @@ const CONFIG_URL =
   cfgParam && !/^[a-z]+:/i.test(cfgParam) && !cfgParam.startsWith("//") ? cfgParam : "config.json";
 // Story C1 (ADR-0039): `&loop=1#<nodeId>` replays that one step until the viewer turns it off.
 const LOOP_REQUESTED = new URLSearchParams(location.search).get("loop") === "1";
+// Story O3b (ADR-0042): `?v=<id>&start=…&end=…` is a one-step show built from the link itself.
+const QUICK = quickLoop(new URLSearchParams(location.search));
 // The player ends every step itself (ADR-0041), so this sets how late an end can be. YouTube's
 // getCurrentTime moves every 10 ms or so (measured 2026-12-06).
 const POLL_INTERVAL_MS = 50;
@@ -89,9 +92,15 @@ function playerState(): number | null {
 
 async function init(): Promise<void> {
   showStatus("Loading…");
+  if (QUICK !== null && !QUICK.ok) {
+    showStatus(`⚠️ ${escapeHtml(QUICK.error)}`);
+    return;
+  }
   let raw: unknown;
   try {
-    if (cfgParam === "transfer") {
+    if (QUICK !== null) {
+      raw = QUICK.show;
+    } else if (cfgParam === "transfer") {
       raw = getTransfer();
       if (raw === null) throw new Error("No transfer config found in browser storage.");
     } else {
@@ -148,8 +157,10 @@ function onPlayerReady(): void {
   // Navigate to node from URL hash, or startNode
   const hash = location.hash.replace("#", "").trim();
   const target = hash && nodeMap.has(hash) ? hash : config.startNode;
+  // A quick-loop link has one step, so `loop=1` needs no hash to name it.
+  const loop = LOOP_REQUESTED && (target === hash || QUICK !== null);
   // Loop mode needs a step named in the URL; without one, play normally.
-  enter({ type: "navigate", nodeId: target, at: currentTime(), loop: LOOP_REQUESTED && target === hash });
+  enter({ type: "navigate", nodeId: target, at: currentTime(), loop });
 }
 
 function onPlayerStateChange(e: { data: number }): void {

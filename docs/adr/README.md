@@ -125,6 +125,7 @@ Copy [`TEMPLATE.md`](TEMPLATE.md).
 | [0039](0039-loop-mode-is-part-of-the-players-position.md) | Loop mode is part of the player's position, and only a navigation starts it | Accepted |
 | [0040](0040-a-step-seeks-only-when-the-held-end-is-its-own.md) | A step seeks only when YouTube's held `endSeconds` is its own end; otherwise it reloads | Superseded by [ADR-0041](0041-one-load-per-video-and-the-player-ends-each-step.md) |
 | [0041](0041-one-load-per-video-and-the-player-ends-each-step.md) | One load per video, and the player ends each step itself | Accepted |
+| [0042](0042-a-loop-link-carries-its-video-and-range.md) | A loop link can carry its own video and range, with no show file | Accepted |
 | [1000](1000-template-standards-adrs-are-inherited.md) | Template standards ADRs are inherited, numbered 1000 and up | Accepted |
 | [1001](1001-project-conventions-is-the-canonical-standard.md) | project-conventions is the canonical provable-code standard | Accepted |
 | [1002](1002-provable-is-a-four-rung-ladder.md) | "Provable" means a four-rung ladder, and a project claims only the rungs CI enforces | Accepted |
