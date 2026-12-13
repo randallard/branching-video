@@ -6,18 +6,7 @@ _Last updated: 2026-12-13_
 
 **Standards:** last compliance review 2026-11-01: compliant on the #40/#41/#44 stack tip apart from currency, 3 gaps (ADR-1019 and its skill text not inherited; no `.env.example`; Renovate #43 proposes TypeScript 7 against ADR-1010), all 3 fixed on `compliance-2026-11-01` ([note](compliance/2026-11-01.md))
 
-**🔴 TOP PRIORITY (Ryan, 2026-12-13): take the template's security-fix practice (ADR-1025) as soon as it lands, ahead of the dev steps below.** The template session (on Ryan's other machine) is drafting ADR-1025.
-- The practice:
-  - A fix at least a day old is a normal update.
-  - A fix less than a day old waits by default. It goes early only when the repo is exposed and it's urgent (on CISA's KEV list, or automatable to full control).
-  - Going early means the lowest fixed version, with its provenance and diff checked, and an exact-version exemption. Ryan merges it, and the exemption comes off the next day.
-- **Plan here, once the template commit is on `data` and GitHub:**
-  1. Copy ADR-1025 into `docs/adr/` (as ADRs 1018–1024 were) and add its row to the ADR index.
-  2. In `renovate.json`, make security PRs keep the 1-day wait. Renovate's vulnerability PRs skip `minimumReleaseAge` by default. Use the template's exact setting.
-  3. Add the template's warning to `pnpm-workspace.yaml`: `pnpm audit --fix` can add `minimumReleaseAgeExclude` entries by itself. There are none today.
-  4. Take the template's new supply-chain text into `.claude/skills/project-conventions/SKILL.md`.
-  5. Write a journal entry and update PROGRESS. Then a PR with auto-merge.
-- **Checked 2026-12-13:** `pnpm audit` is clean. There are no audit ignores, no `minimumReleaseAgeExclude`, and both age gates are at 1 day. So no lockfile fix is needed here, unlike the-lot and square-one.
+**2026-12-13 (2): ADR-1025 taken from the template** ([journal](journal/2026-12-13-2-adr-1025-security-fixes-wait-out-the-age-gate.md), [ADR-1025](adr/1025-security-fixes-wait-out-the-age-gate-by-default.md)). This was Ryan's top priority of the day. A security fix now waits out the one-day age gate unless we're exposed and it's urgent. Renovate's security PRs keep the wait (`vulnerabilityAlerts`), and the conventions skill says to run `pnpm audit --fix` only with `--no-add-release-age-exclusions`. `pnpm audit` was clean and Dependabot alerts are on, so no lockfile change was needed. **Next:** the dev steps below.
 
 **2026-12-13 (1): loop part of a video from its link (cycle-in's story O3b)** ([journal](journal/2026-12-13-1-loop-part-of-a-video-from-its-link.md), [ADR-0042](adr/0042-a-loop-link-carries-its-video-and-range.md)). `player.html?v=<id>&start=<t>&end=<t>&loop=1` loops that part of a YouTube video with no show file. The link becomes a one-step show in memory and goes through the same reducer and loop mode as C1. 181 unit, 90 e2e. Ryan watched it loop on his phone: *"looping works"*. **Merged 2026-12-13 as #90 (`be41318`), live on Pages.** **Next:** then cycle-in's O1–O3 QuickStart, which makes these links.
 

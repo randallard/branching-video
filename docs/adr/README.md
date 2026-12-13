@@ -151,3 +151,4 @@ Copy [`TEMPLATE.md`](TEMPLATE.md).
 | [1022](1022-ci-the-engines-floor-and-types-node-share-the-active-lts.md) | CI, the engines floor and `@types/node` all follow the Active LTS (Node 26) | Accepted |
 | [1023](1023-routine-renovate-updates-merge-themselves.md) | Routine Renovate updates merge themselves once CI passes; majors stay manual | Accepted |
 | [1024](1024-the-template-ships-an-explicit-deny-toml.md) | The template ships an explicit `deny.toml`, and unmaintained crates are checked across the whole graph | Accepted |
+| [1025](1025-security-fixes-wait-out-the-age-gate-by-default.md) | A security fix waits out the one-day age gate unless we're exposed and it's urgent | Accepted |
