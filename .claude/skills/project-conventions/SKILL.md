@@ -258,6 +258,15 @@ Two honest caveats:
   and only the location was wrong.
 - An ignore records **why no patched version is usable**, never a quarantine wait or a
   severity opinion, and names the condition that retires it.
+- **Fixing an advisory doesn't mean skipping the age gate**
+  ([ADR-1025](../../../docs/adr/1025-security-fixes-wait-out-the-age-gate-by-default.md)). If a fixed
+  version is a day old, refresh the lockfile, or add a bounded override if a parent's range blocks
+  it. If not, wait. Go early only when we're exposed (it ships, or handles untrusted input or
+  secrets in CI) **and** it's urgent (in CISA's KEV, or SSVC `Automatable: yes` with `Technical
+  Impact: total`). Then exempt that exact version, after reading its diff, and remove the exemption
+  the next day.
+- Run `pnpm audit --fix` only with `--no-add-release-age-exclusions`. Without it, pnpm can exempt
+  young versions from the gate by itself.
 
 ## HTTP APIs
 
