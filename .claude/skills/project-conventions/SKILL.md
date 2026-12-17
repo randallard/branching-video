@@ -61,6 +61,9 @@ A ladder, not a label ([ADR-1002](../../../docs/adr/1002-provable-is-a-four-rung
 
 Tiers: **provable-lite** = rungs 1–3 (TS); **provable** = 1–4 with Kani (Rust); **provable+** =
 adds Verus for named invariants ([ADR-1003](../../../docs/adr/1003-provable-plus-tier-verus-for-named-invariants.md)).
+A counterexample search, however clever (CrossHair, fuzzing), is rung 3, never rung 4: only a
+tool that proves the property for every input in scope climbs the ladder
+([ADR-1034](../../../docs/adr/1034-provable-lite-has-a-python-form.md)).
 
 A project claims the highest rung its CI actually enforces, and no higher. Properties and proofs
 cover the core; the shell gets integration tests. "Provable" is a claim about code, never a

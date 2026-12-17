@@ -4,7 +4,7 @@ _Last updated: 2026-12-13_
 
 ## Status / next
 
-**Standards:** last compliance review 2026-11-01: compliant on the #40/#41/#44 stack tip apart from currency, 3 gaps (ADR-1019 and its skill text not inherited; no `.env.example`; Renovate #43 proposes TypeScript 7 against ADR-1010), all 3 fixed on `compliance-2026-11-01` ([note](compliance/2026-11-01.md))
+**Standards:** last compliance review 2026-12-16: mostly compliant, 2 gaps (ADRs 1026–1035 not copied in; stance review 46 days old) ([note](compliance/2026-12-16.md))
 
 **2026-12-13 (2): ADR-1025 taken from the template** ([journal](journal/2026-12-13-2-adr-1025-security-fixes-wait-out-the-age-gate.md), [ADR-1025](adr/1025-security-fixes-wait-out-the-age-gate-by-default.md)). This was Ryan's top priority of the day. A security fix now waits out the one-day age gate unless we're exposed and it's urgent. Renovate's security PRs keep the wait (`vulnerabilityAlerts`), and the conventions skill says to run `pnpm audit --fix` only with `--no-add-release-age-exclusions`. `pnpm audit` was clean and Dependabot alerts are on, so no lockfile change was needed. **Next:** the dev steps below.
 

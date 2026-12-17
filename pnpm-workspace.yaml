@@ -2,7 +2,9 @@
 
 # ADR-0012: native build scripts are blocked by default; any exception is listed and reviewed
 # individually, never blanket-approved. None needed today.
-onlyBuiltDependencies: []
+# (pnpm 11 replaced `onlyBuiltDependencies` with `allowBuilds`, and pnpm 12 ignores the old key in
+# silence; pnpm 13 fails the install on it. Stance review 2026-12-16.)
+allowBuilds: {}
 
 # ADR-1016: fail the install when a dependency has a build script that isn't allowed above,
 # rather than skipping it quietly. pnpm's default and part of its recommended baseline, set
