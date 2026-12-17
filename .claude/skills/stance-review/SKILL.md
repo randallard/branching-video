@@ -46,6 +46,8 @@ Work `docs/reviews/README.md`'s checklist. Concretely:
    motivating case would have been caught — the package manager published a recommended set
    and we'd adopted a subset without noticing the rest existed.
 4. **Advisories** — anything new in our dependency classes since the last review.
+   Ask ADR-1036's question too: did a compromise reach a version range this project actually
+   uses, whether or not the checks stopped it? If so, revisit the behaviour-analysing scanner.
 5. **Rigor tier** — has the core grown an invariant that deserves promotion? In a TS project,
    is there now something that genuinely wants a proof rather than a property test?
 6. **Template drift**:
